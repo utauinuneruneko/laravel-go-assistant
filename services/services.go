@@ -10,8 +10,10 @@ import (
 )
 
 type Services struct {
-	Ask     *AskService
-	Indexer *Indexer
+	Ask                *AskService
+	Indexer            *Indexer
+	AdminToken         string
+	AdminCleanupMinAge time.Duration
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -39,6 +41,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			int64(env.Int("RAG_EMBEDDING_VERSION", 1)),
 			env.Int("RAG_EMBED_BATCH", 16),
 		),
+		AdminToken:         env.String("ADMIN_TOKEN", ""),
+		AdminCleanupMinAge: time.Duration(env.Int("ADMIN_CLEANUP_MIN_AGE_SECONDS", 86400)) * time.Second,
 	}
 }
 
