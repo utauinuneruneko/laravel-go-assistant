@@ -23,6 +23,7 @@ import (
 
 func Options() laravel.Options {
 	return laravel.Options{
+		Configure: configure,
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
@@ -51,6 +52,10 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 	}
+}
+
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/uploads"}
 }
 
 func share(r *web.Request) (inertia.Props, error) {
