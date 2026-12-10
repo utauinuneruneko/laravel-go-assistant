@@ -23,7 +23,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	)
 	chunker := NewChunker(
 		env.Int("RAG_CHUNK_SIZE", 800),
-		env.Int("RAG_CHUNK_OVERLAP", 100),
+		env.Int("RAG_CHUNK_OVERLAP", 200),
 		env.Int("RAG_MAX_CHUNKS", 500),
 	)
 	embedModel := env.String("RAG_EMBED_MODEL", "nomic-embed-text")

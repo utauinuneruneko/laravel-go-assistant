@@ -7,3 +7,7 @@
 .env
 /storage/framework/air
 /storage/framework/air-queue
+/storage/uploads/*
+/storage/database.sqlite
+/storage/database.sqlite-shm
+/storage/database.sqlite-wal

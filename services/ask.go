@@ -17,12 +17,12 @@ import (
 var ErrNoChunks = errors.New("no indexed chunks available for this workspace")
 
 type Citation struct {
-	FileID    int64   `json:"file_id"`
-	Filename  string  `json:"filename"`
-	ChunkID   int64   `json:"chunk_id"`
-	ChunkIndex int64  `json:"chunk_index"`
-	Content   string  `json:"content"`
-	Score     float64 `json:"score"`
+	FileID     int64   `json:"file_id"`
+	Filename   string  `json:"filename"`
+	ChunkID    int64   `json:"chunk_id"`
+	ChunkIndex int64   `json:"chunk_index"`
+	Content    string  `json:"content"`
+	Score      float64 `json:"score"`
 }
 
 type AskResult struct {
@@ -38,10 +38,10 @@ type AskService struct {
 
 func NewAskService(client *ollama.Client, embedModel, chatModel string) *AskService {
 	if embedModel == "" {
-		embedModel = "nomic-embed-text"
+		embedModel = "bge-m3"
 	}
 	if chatModel == "" {
-		chatModel = "qwen2.5:0.5b"
+		chatModel = "qwen2.5:7b"
 	}
 
 	return &AskService{ollama: client, embedModel: embedModel, chatModel: chatModel}
