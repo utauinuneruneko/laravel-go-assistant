@@ -3,14 +3,18 @@ package questions
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"app/handlers"
 	"app/services"
+	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 )
+
+const conversationCookieMaxAge = 30 * 24 * 60 * 60
 
 type StoreInput struct {
 	Question string `json:"question"`
@@ -43,7 +47,9 @@ func Store(r *web.Request) *web.Response {
 		topK = 50
 	}
 
-	result, err := services.From(r).Ask.Ask(r, workspaceID, form.Question, topK)
+	service := services.From(r)
+	cookieName := service.ConversationCookie + "_" + strconv.FormatInt(workspaceID, 10)
+	result, err := service.Ask.Ask(r, workspaceID, form.Question, topK, r.CookieValue(cookieName))
 	if err != nil {
 		switch {
 		case db.IsNotFound(err):
@@ -55,5 +61,18 @@ func Store(r *web.Request) *web.Response {
 		}
 	}
 
-	return handlers.OK(http.StatusOK, result)
+	response := handlers.OK(http.StatusOK, result)
+	if result.Token != "" {
+		response = response.WithCookie(&http.Cookie{
+			Name:     cookieName,
+			Value:    result.Token,
+			Path:     "/",
+			MaxAge:   conversationCookieMaxAge,
+			HttpOnly: true,
+			Secure:   config.From(r).App.Env == config.Production,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+
+	return response
 }

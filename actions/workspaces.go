@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"app/models"
+	"app/services"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 )
@@ -19,6 +20,10 @@ func DeleteWorkspace(ctx context.Context, workspaceID int64) error {
 	files, err := model.Query[models.File]().WhereEq("workspace_id", workspaceID).Get(ctx)
 	if err != nil {
 		return fmt.Errorf("list workspace files: %w", err)
+	}
+
+	if err := services.From(ctx).Conversations.PurgeForWorkspace(ctx, workspaceID); err != nil {
+		return fmt.Errorf("delete workspace conversations: %w", err)
 	}
 
 	if err := model.Delete(ctx, &workspace); err != nil {

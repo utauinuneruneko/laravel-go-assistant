@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"app/models"
 	"app/ollama"
+	"go.laravel.com/date"
 	"go.laravel.com/model"
 )
 
@@ -28,31 +31,75 @@ type Citation struct {
 type AskResult struct {
 	Answer    string     `json:"answer"`
 	Citations []Citation `json:"citations"`
+	Token     string     `json:"-"`
+}
+
+type AskConfig struct {
+	EmbedModel     string
+	ChatModel      string
+	RewriteEnabled bool
+	RewriteModel   string
+	RewriteTimeout time.Duration
 }
 
 type AskService struct {
-	ollama     *ollama.Client
-	embedModel string
-	chatModel  string
+	ollama         *ollama.Client
+	conversations  *ConversationService
+	embedModel     string
+	chatModel      string
+	rewriteModel   string
+	rewriteEnabled bool
+	rewriteTimeout time.Duration
 }
 
-func NewAskService(client *ollama.Client, embedModel, chatModel string) *AskService {
-	if embedModel == "" {
-		embedModel = "bge-m3"
+func NewAskService(client *ollama.Client, conversations *ConversationService, cfg AskConfig) *AskService {
+	if cfg.EmbedModel == "" {
+		cfg.EmbedModel = "bge-m3"
 	}
-	if chatModel == "" {
-		chatModel = "qwen2.5:7b"
+	if cfg.ChatModel == "" {
+		cfg.ChatModel = "qwen2.5:7b"
+	}
+	if cfg.RewriteTimeout <= 0 {
+		cfg.RewriteTimeout = 3 * time.Second
+	}
+	if cfg.RewriteModel == "" {
+		cfg.RewriteModel = cfg.ChatModel
 	}
 
-	return &AskService{ollama: client, embedModel: embedModel, chatModel: chatModel}
+	return &AskService{
+		ollama:         client,
+		conversations:  conversations,
+		embedModel:     cfg.EmbedModel,
+		chatModel:      cfg.ChatModel,
+		rewriteModel:   cfg.RewriteModel,
+		rewriteEnabled: cfg.RewriteEnabled,
+		rewriteTimeout: cfg.RewriteTimeout,
+	}
 }
 
-func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string, topK int) (*AskResult, error) {
+func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string, topK int, sessionToken string) (*AskResult, error) {
+	askedAt := date.Now(ctx)
+
 	if _, err := model.Find[models.Workspace](ctx, workspaceID); err != nil {
 		return nil, err
 	}
 	if topK <= 0 {
 		topK = 5
+	}
+
+	conversation, err := s.conversations.ResolveOrCreate(ctx, workspaceID, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+
+	history, err := s.conversations.RecentTurns(ctx, conversation.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	searchQuery := question
+	if s.rewriteEnabled && len(history) > 0 {
+		searchQuery = s.rewrite(ctx, history, question)
 	}
 
 	chunks, err := model.Query[models.Chunk]().
@@ -80,7 +127,7 @@ func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string
 		return nil, ErrNoChunks
 	}
 
-	queryVectors, err := s.ollama.Embed(ctx, s.embedModel, []string{question})
+	queryVectors, err := s.ollama.Embed(ctx, s.embedModel, []string{searchQuery})
 	if err != nil {
 		return nil, fmt.Errorf("embed question: %w", err)
 	}
@@ -123,15 +170,47 @@ func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string
 		})
 	}
 
-	answer, err := s.ollama.Chat(ctx, s.chatModel, []ollama.ChatMessage{
-		{Role: "system", Content: systemPrompt},
-		{Role: "user", Content: buildPrompt(question, sections.String())},
-	})
+	answer, err := s.ollama.Chat(ctx, s.chatModel, buildMessages(history, buildPrompt(question, sections.String())))
 	if err != nil {
 		return nil, fmt.Errorf("chat: %w", err)
 	}
 
-	return &AskResult{Answer: answer, Citations: citations}, nil
+	encodedCitations, err := json.Marshal(citations)
+	if err != nil {
+		return nil, fmt.Errorf("encode citations: %w", err)
+	}
+	if err := s.conversations.AppendTurn(ctx, conversation.ID, askedAt, question, answer, string(encodedCitations)); err != nil {
+		slog.ErrorContext(ctx, "store conversation turn", "conversation_id", conversation.ID, "error", err)
+	}
+
+	return &AskResult{Answer: answer, Citations: citations, Token: conversation.SessionToken}, nil
+}
+
+func (s *AskService) rewrite(ctx context.Context, history []models.AskMessage, question string) string {
+	rewriteCtx, cancel := context.WithTimeout(ctx, s.rewriteTimeout)
+	defer cancel()
+
+	var transcript strings.Builder
+	for _, message := range history {
+		fmt.Fprintf(&transcript, "%s: %s\n", message.MsgType.Role(), message.Content)
+	}
+
+	rewritten, err := s.ollama.Chat(rewriteCtx, s.rewriteModel, []ollama.ChatMessage{
+		{Role: "system", Content: rewritePrompt},
+		{Role: "user", Content: fmt.Sprintf("Conversation:\n%s\n\nFollow-up question: %s\n\nStandalone search query:", transcript.String(), question)},
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "rewrite follow-up question", "error", err)
+
+		return question
+	}
+
+	rewritten = strings.TrimSpace(rewritten)
+	if rewritten == "" {
+		return question
+	}
+
+	return rewritten
 }
 
 func (s *AskService) filenamesFor(ctx context.Context, chunks []scoredChunk) (map[int64]string, error) {
@@ -189,6 +268,16 @@ func cosineSimilarity(a, b []float32) float64 {
 	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
 }
 
+func buildMessages(history []models.AskMessage, prompt string) []ollama.ChatMessage {
+	messages := make([]ollama.ChatMessage, 0, len(history)+2)
+	messages = append(messages, ollama.ChatMessage{Role: "system", Content: systemPrompt})
+	for _, message := range history {
+		messages = append(messages, ollama.ChatMessage{Role: message.MsgType.Role(), Content: message.Content})
+	}
+
+	return append(messages, ollama.ChatMessage{Role: "user", Content: prompt})
+}
+
 const systemPrompt = `You are a precise, honest assistant answering questions using provided context chunks. Rules:
 1. Base your answer strictly on the numbered context chunks below. Do not invent facts, names, or numbers.
 2. Use bracketed citations like [1], [2] to reference supporting chunks.
@@ -197,7 +286,14 @@ const systemPrompt = `You are a precise, honest assistant answering questions us
    - Start with a direct, concise answer to the question.
    - Add supporting details, explanations, or examples in the following sentences or bullet points.
    - For long or complex topics, use short sections with headings (e.g., ### Definition, ### Key Features, ### Practical Considerations).
-5. Aim for completeness: cover the main points from the chunks rather than a minimal one-liner, but avoid unnecessary filler or repetition.`
+5. Aim for completeness: cover the main points from the chunks rather than a minimal one-liner, but avoid unnecessary filler or repetition.
+6. The conversation history shows earlier turns. Use it to resolve pronouns and follow-up references, but keep grounding the answer in the context chunks.`
+
+const rewritePrompt = `You rewrite follow-up questions into one standalone search query for a document retrieval system.
+Rules:
+1. Use the conversation only to resolve pronouns, omissions, and references.
+2. Keep every concrete entity, name, number, and qualifier from the follow-up question.
+3. Output a single standalone search query with no explanation and no quotes.`
 
 func buildPrompt(question, sections string) string {
 	return fmt.Sprintf("Context chunks:\n%s\n\nQuestion: %s\n\nProvide a detailed, well-structured answer with bracketed citations.", sections, question)
