@@ -41,7 +41,7 @@ func Store(r *web.Request) *web.Response {
 
 	topK := form.TopK
 	if topK <= 0 {
-		topK = 5
+		topK = 4
 	}
 	if topK > 50 {
 		topK = 50

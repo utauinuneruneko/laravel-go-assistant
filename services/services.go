@@ -29,7 +29,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		env.Int("RAG_CHUNK_OVERLAP", 200),
 		env.Int("RAG_MAX_CHUNKS", 500),
 	)
-	embedModel := env.String("RAG_EMBED_MODEL", "nomic-embed-text")
+	embedModel := env.String("RAG_EMBED_MODEL", "bge-m3")
 	conversations := NewConversationService(
 		env.Int("RAG_HISTORY_TURNS", defaultHistoryTurns),
 		env.Int("RAG_HISTORY_MAX_CHARS", defaultHistoryMaxChars),
@@ -41,7 +41,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			conversations,
 			AskConfig{
 				EmbedModel:     embedModel,
-				ChatModel:      env.String("RAG_CHAT_MODEL", "qwen2.5:0.5b"),
+				ChatModel:      env.String("RAG_CHAT_MODEL", "qwen2.5:3b"),
+				MaxTokens:      env.Int("RAG_CHAT_MAX_TOKENS", defaultMaxTokens),
 				RewriteEnabled: env.Bool("RAG_REWRITE_ENABLED", true),
 				RewriteModel:   env.String("RAG_REWRITE_MODEL", ""),
 				RewriteTimeout: time.Duration(env.Int("RAG_REWRITE_TIMEOUT_MS", 3000)) * time.Millisecond,

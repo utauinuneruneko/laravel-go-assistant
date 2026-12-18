@@ -19,6 +19,11 @@ import (
 
 var ErrNoChunks = errors.New("no indexed chunks available for this workspace")
 
+const (
+	defaultMaxTokens = 600
+	rewriteMaxTokens = 128
+)
+
 type Citation struct {
 	FileID     int64   `json:"file_id"`
 	Filename   string  `json:"filename"`
@@ -37,6 +42,7 @@ type AskResult struct {
 type AskConfig struct {
 	EmbedModel     string
 	ChatModel      string
+	MaxTokens      int
 	RewriteEnabled bool
 	RewriteModel   string
 	RewriteTimeout time.Duration
@@ -47,6 +53,7 @@ type AskService struct {
 	conversations  *ConversationService
 	embedModel     string
 	chatModel      string
+	maxTokens      int
 	rewriteModel   string
 	rewriteEnabled bool
 	rewriteTimeout time.Duration
@@ -57,7 +64,7 @@ func NewAskService(client *ollama.Client, conversations *ConversationService, cf
 		cfg.EmbedModel = "bge-m3"
 	}
 	if cfg.ChatModel == "" {
-		cfg.ChatModel = "qwen2.5:7b"
+		cfg.ChatModel = "qwen2.5:3b"
 	}
 	if cfg.RewriteTimeout <= 0 {
 		cfg.RewriteTimeout = 3 * time.Second
@@ -65,12 +72,16 @@ func NewAskService(client *ollama.Client, conversations *ConversationService, cf
 	if cfg.RewriteModel == "" {
 		cfg.RewriteModel = cfg.ChatModel
 	}
+	if cfg.MaxTokens <= 0 {
+		cfg.MaxTokens = defaultMaxTokens
+	}
 
 	return &AskService{
 		ollama:         client,
 		conversations:  conversations,
 		embedModel:     cfg.EmbedModel,
 		chatModel:      cfg.ChatModel,
+		maxTokens:      cfg.MaxTokens,
 		rewriteModel:   cfg.RewriteModel,
 		rewriteEnabled: cfg.RewriteEnabled,
 		rewriteTimeout: cfg.RewriteTimeout,
@@ -84,7 +95,7 @@ func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string
 		return nil, err
 	}
 	if topK <= 0 {
-		topK = 5
+		topK = 4
 	}
 
 	conversation, err := s.conversations.ResolveOrCreate(ctx, workspaceID, sessionToken)
@@ -170,7 +181,7 @@ func (s *AskService) Ask(ctx context.Context, workspaceID int64, question string
 		})
 	}
 
-	answer, err := s.ollama.Chat(ctx, s.chatModel, buildMessages(history, buildPrompt(question, sections.String())))
+	answer, err := s.ollama.ChatWithOptions(ctx, s.chatModel, buildMessages(history, buildPrompt(question, sections.String())), ollama.ChatOptions{NumPredict: s.maxTokens})
 	if err != nil {
 		return nil, fmt.Errorf("chat: %w", err)
 	}
@@ -195,10 +206,10 @@ func (s *AskService) rewrite(ctx context.Context, history []models.AskMessage, q
 		fmt.Fprintf(&transcript, "%s: %s\n", message.MsgType.Role(), message.Content)
 	}
 
-	rewritten, err := s.ollama.Chat(rewriteCtx, s.rewriteModel, []ollama.ChatMessage{
+	rewritten, err := s.ollama.ChatWithOptions(rewriteCtx, s.rewriteModel, []ollama.ChatMessage{
 		{Role: "system", Content: rewritePrompt},
 		{Role: "user", Content: fmt.Sprintf("Conversation:\n%s\n\nFollow-up question: %s\n\nStandalone search query:", transcript.String(), question)},
-	})
+	}, ollama.ChatOptions{NumPredict: rewriteMaxTokens})
 	if err != nil {
 		slog.WarnContext(ctx, "rewrite follow-up question", "error", err)
 

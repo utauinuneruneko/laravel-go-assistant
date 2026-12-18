@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultHistoryTurns    = 5
-	defaultHistoryMaxChars = 6000
+	defaultHistoryMaxChars = 3000
 )
 
 type ConversationService struct {

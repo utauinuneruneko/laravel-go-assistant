@@ -73,6 +73,9 @@ func TestAskContinuesConversationWithCookie(t *testing.T) {
 	if conversations != 1 {
 		t.Fatalf("expected the conversation to be reused, got %d conversations", conversations)
 	}
+	if got := fake.lastNumPredict(); got != 600 {
+		t.Fatalf("expected the answer to cap num_predict at 600, got %d", got)
+	}
 }
 
 func TestAskTrimsHistoryToTurnWindow(t *testing.T) {
@@ -204,6 +207,7 @@ func askClient(t *testing.T, fake *fakeOllama) *laraveltest.Client {
 		"OLLAMA_TIMEOUT_SECONDS": "5",
 		"RAG_EMBED_MODEL":        "test-embed",
 		"RAG_CHAT_MODEL":         "test-chat",
+		"RAG_HISTORY_MAX_CHARS":  "6000",
 		"RAG_REWRITE_TIMEOUT_MS": "2000",
 	}))
 }
@@ -304,6 +308,7 @@ type fakeOllama struct {
 	mu            sync.Mutex
 	chats         [][]fakeMessage
 	embeds        [][]string
+	numPredicts   []int
 	rewriteFailed bool
 }
 
@@ -352,6 +357,9 @@ func (f *fakeOllama) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	var request struct {
 		Messages []fakeMessage `json:"messages"`
+		Options  struct {
+			NumPredict int `json:"num_predict"`
+		} `json:"options"`
 	}
 	if err := json.Unmarshal(body, &request); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -361,6 +369,7 @@ func (f *fakeOllama) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	f.mu.Lock()
 	f.chats = append(f.chats, request.Messages)
+	f.numPredicts = append(f.numPredicts, request.Options.NumPredict)
 	failed := f.rewriteFailed
 	f.mu.Unlock()
 
@@ -401,6 +410,17 @@ func (f *fakeOllama) answerCalls() [][]fakeMessage {
 	}
 
 	return calls
+}
+
+func (f *fakeOllama) lastNumPredict() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if len(f.numPredicts) == 0 {
+		return 0
+	}
+
+	return f.numPredicts[len(f.numPredicts)-1]
 }
 
 func (f *fakeOllama) lastEmbedInput() string {

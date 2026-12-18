@@ -31,7 +31,7 @@ type Indexer struct {
 
 func NewIndexer(client *ollama.Client, chunker *Chunker, modelName string, version int64, batch int) *Indexer {
 	if modelName == "" {
-		modelName = "nomic-embed-text"
+		modelName = "bge-m3"
 	}
 	if batch <= 0 {
 		batch = 16
