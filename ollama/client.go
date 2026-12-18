@@ -208,10 +208,18 @@ func (c *Client) doLegacy(ctx context.Context, body []byte) ([]float32, error) {
 	return out.Embedding, nil
 }
 
+type ChatOptions struct {
+	NumPredict int `json:"num_predict,omitempty"`
+}
+
+const defaultKeepAlive = "30m"
+
 type chatRequest struct {
-	Model    string        `json:"model"`
-	Messages []ChatMessage `json:"messages"`
-	Stream   bool          `json:"stream"`
+	Model     string        `json:"model"`
+	Messages  []ChatMessage `json:"messages"`
+	Stream    bool          `json:"stream"`
+	Options   *ChatOptions  `json:"options,omitempty"`
+	KeepAlive string        `json:"keep_alive,omitempty"`
 }
 
 type chatResponse struct {
@@ -219,11 +227,25 @@ type chatResponse struct {
 }
 
 func (c *Client) Chat(ctx context.Context, model string, messages []ChatMessage) (string, error) {
+	return c.ChatWithOptions(ctx, model, messages, ChatOptions{})
+}
+
+func (c *Client) ChatWithOptions(ctx context.Context, model string, messages []ChatMessage, options ChatOptions) (string, error) {
 	if model == "" {
 		return "", errors.New("ollama: chat model is required")
 	}
 
-	body, err := json.Marshal(chatRequest{Model: model, Messages: messages, Stream: false})
+	request := chatRequest{
+		Model:     model,
+		Messages:  messages,
+		Stream:    false,
+		KeepAlive: defaultKeepAlive,
+	}
+	if options.NumPredict > 0 {
+		request.Options = &options
+	}
+
+	body, err := json.Marshal(request)
 	if err != nil {
 		return "", err
 	}

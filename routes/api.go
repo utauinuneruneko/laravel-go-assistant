@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"time"
+
 	"app/handlers/blobcleanups"
 	"app/handlers/filereindexes"
 	"app/handlers/files"
@@ -27,7 +29,7 @@ func API(route *routing.Router, cfg *config.Config) {
 	route.Delete("/files/{file}", files.Destroy)
 	route.Post("/files/{file}/reindex", filereindexes.Store)
 
-	route.Post("/workspaces/{workspace}/ask", questions.Store)
+	route.Post("/workspaces/{workspace}/ask", questions.Store).Timeout(2 * time.Minute)
 
 	route.Middleware(appmiddleware.AdminToken{}).Post("/admin/cleanup-blobs", blobcleanups.Store)
 }
